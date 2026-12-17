@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu';
+import { WebGPURenderer, RenderPipeline } from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import * as RAPIER from '@dimforge/rapier3d-compat';
 import { World, W, H, D, key, decode, inBounds, CG } from './world.js';
@@ -10,6 +10,11 @@ import {
   BALLOON, CHAIN, BLOCKS, PLACEABLE, slotName, TNT_EXPLODE_SPEED,
 } from './blocks.js';
 import { Sound } from './sound.js';
+// Gebackene Himmel-/Oberflächen-Texturen (tools/gen_textures.mjs erzeugt sie)
+import moonTexUrl from './assets/textures/moon.png';
+import starTexUrl from './assets/textures/star.png';
+import cloudTexUrl from './assets/textures/cloud_puff.png';
+import candyNoiseUrl from './assets/textures/candy_noise.png';
 const noWebgpu = document.getElementById('no-webgpu');
 const startOverlay = document.getElementById('start-overlay');
 const hud = document.getElementById('hud');
@@ -28,6 +33,8 @@ if (!('gpu' in navigator)) {
 }
 
 async function main() {
+  // Post-FX-Pipeline (wird unten konstruiert; null = direktes renderer.render)
+  let postfx = null;
   // ---------- Init ----------
   await RAPIER.init();
   const renderer = new WebGPURenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -36,11 +43,16 @@ async function main() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   await renderer.init();
+  // Filmische Tonung (AgX): Helligkeiten laufen weich aus, Farben bleiben
+  // natürlich gesättigt – das halbe "AAA-Gefühl" steckt in der Tonemap.
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.05;
   document.body.appendChild(renderer.domElement);
   window.addEventListener('resize', () => {
     renderer.setSize(window.innerWidth, window.innerHeight);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    if (postfx && postfx.ok) postfx.setSize(window.innerWidth, window.innerHeight);
   });
 
   const scene = new THREE.Scene();
@@ -51,6 +63,25 @@ async function main() {
 
   const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
   camera.position.set(18, 16, 18);
+
+  // ---------- Cinematic Post-FX ----------
+  // Bloom, Film-Grain, Chromatic Aberration, Vignette (src/postfx.js).
+  // Schlägt etwas fehl → Fallback auf direktes renderer.render().
+  try {
+    const mod = await import('./postfx.js');
+    // RenderPipeline kommt aus 'three/webgpu' – nicht im Kern-Namespace:
+    // postfx bekommt eine gemergte Ansicht beider Module.
+    postfx = mod.createPostFX({ ...THREE, RenderPipeline }, renderer, scene, camera);
+    if (!postfx || postfx.ok !== true) {
+      postfx = null;
+      console.warn('Post-FX: Fallback auf direktes Rendering.');
+    }
+  } catch (e) {
+    postfx = null;
+    console.warn('Post-FX nicht verfügbar – direktes Rendering:', (e && e.message) || e);
+  }
+  // CSS-Fallback (Vignette + Grain) nur aktivieren, wenn die GPU-Pipeline ausfällt
+  if (!postfx) document.body.classList.add('fx-fallback');
 
   // ---------- Himmel & Licht (Tag/Nacht-Fähig) ----------
   const SKY_R = 450;
@@ -77,6 +108,17 @@ async function main() {
   }));
   scene.add(sky);
 
+  // Gebackene Texturen (deterministisch erzeugt mit tools/gen_textures.mjs)
+  const texLoader = new THREE.TextureLoader();
+  const moonTex = texLoader.load(moonTexUrl);
+  moonTex.colorSpace = THREE.SRGBColorSpace;
+  const starTex = texLoader.load(starTexUrl);
+  starTex.colorSpace = THREE.SRGBColorSpace;
+  const cloudTex = texLoader.load(cloudTexUrl);
+  cloudTex.colorSpace = THREE.SRGBColorSpace;
+  const candyNoise = texLoader.load(candyNoiseUrl);
+  candyNoise.wrapS = candyNoise.wrapT = THREE.RepeatWrapping;
+
   // Glow-Sprite (Sonne / Mond)
   function makeGlow(c0, c1, c2, size) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 128;
@@ -93,13 +135,19 @@ async function main() {
   }
   const sunSprite = makeGlow('rgba(255,244,220,1)', 'rgba(255,225,170,0.9)', 'rgba(255,210,140,0)', 150);
   scene.add(sunSprite);
-  const moonSprite = makeGlow('rgba(240,246,255,1)', 'rgba(200,214,255,0.85)', 'rgba(120,150,255,0)', 70);
-  moonSprite.material.blending = THREE.NormalBlending;
+  // Mond: gebackene Textur (Krater, Maria, weicher Halo). Bleibt direktes
+  // Scene-Kind mit scale.x < 90 – so findet ihn auch der Test in scene.children.
+  const moonSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: moonTex, transparent: true, depthWrite: false, fog: false,
+  }));
+  moonSprite.scale.setScalar(64);
   scene.add(moonSprite);
 
-  // Sterne (nachts sichtbar)
-  const stars = (() => {
-    const N = 700, pos = new Float32Array(N * 3), v = new THREE.Vector3();
+  // Sterne (nachts sichtbar): Hauptfeld + zwei funkelnde Schichten mit
+  // 4-strahliger Stern-Textur. g.stars bleibt das Hauptfeld (Test-Vertrag:
+  // stars.material.opacity folgt Tag/Nacht).
+  function mkStars(N, size) {
+    const pos = new Float32Array(N * 3), v = new THREE.Vector3();
     for (let i = 0; i < N; i++) {
       v.set(Math.random() - 0.5, Math.random() * 0.55 + 0.05, Math.random() - 0.5)
         .normalize().multiplyScalar(SKY_R * 0.96);
@@ -108,34 +156,66 @@ async function main() {
     const gg = new THREE.BufferGeometry();
     gg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const p = new THREE.Points(gg, new THREE.PointsMaterial({
-      color: 0xdfe8ff, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0,
+      color: 0xdfe8ff, size, map: starTex, sizeAttenuation: false, transparent: true, opacity: 0,
       depthWrite: false, fog: false,
+      blending: THREE.AdditiveBlending,
     }));
     scene.add(p);
     return p;
-  })();
+  }
+  const stars = mkStars(700, 2.2);
+  const starTwinkleA = mkStars(240, 5.5);
+  const starTwinkleB = mkStars(240, 3.4);
+  // Twinkle + winkelijke Himmelsrotation (wird im Haupt-Loop aufgerufen)
+  function starTwinkle(t) {
+    const base = Math.min(1, Math.max(0, dayPhase - 0.35) * 1.6);
+    if (base <= 0.01) {
+      if (starTwinkleA.material.opacity !== 0) {
+        starTwinkleA.material.opacity = 0;
+        starTwinkleB.material.opacity = 0;
+      }
+      return;
+    }
+    starTwinkleA.material.opacity = base * (0.5 + 0.5 * Math.sin(t * 0.0021));
+    starTwinkleB.material.opacity = base * (0.5 + 0.5 * Math.sin(t * 0.0013 + 2.1));
+    const rot = t * 0.000004;
+    stars.rotation.z = rot * 0.5;
+    starTwinkleA.rotation.z = rot;
+    starTwinkleB.rotation.z = -rot * 0.7;
+  }
 
-  // Weiche Wolken
-  const cloudMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff, roughness: 1, transparent: true, opacity: 0.92,
-  });
+  // Weiche Wolken: Sprite-Quasten mit gebackener Puff-Textur – weich,
+  // leicht, und pro Tageszeit tintenfähig (cloudMats).
+  const cloudMats = [];
   const clouds = new THREE.Group();
-  for (let c = 0; c < 9; c++) {
+  for (let c = 0; c < 10; c++) {
     const g = new THREE.Group();
-    const puffs = 3 + ((Math.random() * 3) | 0);
+    const puffs = 4 + ((Math.random() * 4) | 0);
     for (let p = 0; p < puffs; p++) {
-      const s = new THREE.Mesh(new THREE.SphereGeometry(2.5 + Math.random() * 2.5, 12, 10), cloudMat);
-      s.position.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 4);
-      s.scale.y = 0.55;
+      const mat = new THREE.SpriteMaterial({
+        map: cloudTex, transparent: true, depthWrite: false,
+        opacity: 0.45 + Math.random() * 0.4,
+      });
+      cloudMats.push(mat);
+      const s = new THREE.Sprite(mat);
+      const sc = 16 + Math.random() * 18;
+      s.scale.set(sc, sc * 0.6, 1);
+      s.position.set((Math.random() - 0.5) * 24, (Math.random() - 0.5) * 4.5, (Math.random() - 0.5) * 12);
       g.add(s);
     }
-    g.position.set((Math.random() - 0.5) * 170, 30 + Math.random() * 20, (Math.random() - 0.5) * 170);
+    g.position.set((Math.random() - 0.5) * 210, 34 + Math.random() * 24, (Math.random() - 0.5) * 210);
+    g.userData.bobY = g.position.y;
+    g.userData.bobPhase = Math.random() * Math.PI * 2;
     clouds.add(g);
   }
   scene.add(clouds);
   // Wolken treiben langsam um die Insel (t kommt in ms – also in Sekunden umrechnen,
   // sonst dreht sich die Wolken-Schicht 6× pro 10 Sekunden)
-  cloudDrift = (t) => { clouds.rotation.y = (t / 1000) * 0.02; }; // Umdrehung ~5 min
+  cloudDrift = (t) => {
+    clouds.rotation.y = (t / 1000) * 0.02; // Umdrehung ~5 min
+    for (const g of clouds.children) // sanftes Auf und Ab
+      g.position.y = g.userData.bobY + Math.sin(t * 0.0004 + g.userData.bobPhase) * 1.8;
+  };
 
   // Sockel: die Insel sitzt auf einem runden Podest (Diorama-Feeling)
   const base = new THREE.Mesh(
@@ -172,6 +252,7 @@ async function main() {
     cloudDay: new THREE.Color(0xffffff), cloudNight: new THREE.Color(0x33406b),
   };
   const _dnDir = new THREE.Vector3();
+  const _cloudCol = new THREE.Color();
   function updateDayNight(p) {
     sun.position.copy(DN.sunPosDay).lerp(DN.sunPosNight, p);
     sun.color.copy(DN.sunColDay).lerp(DN.sunColNight, p);
@@ -187,8 +268,12 @@ async function main() {
     sunSprite.material.opacity = Math.max(0, 1 - p * 1.4);
     moonSprite.position.copy(DN.sunPosNight).normalize().multiplyScalar(SKY_R * 0.94);
     moonSprite.material.opacity = Math.max(0, p * 1.4 - 0.4);
-    stars.material.opacity = Math.min(1, Math.max(0, p - 0.35) * 1.6);
-    cloudMat.color.copy(DN.cloudDay).lerp(DN.cloudNight, p);
+    const nightSky = Math.min(1, Math.max(0, p - 0.35) * 1.6);
+    stars.material.opacity = nightSky;
+    starTwinkleA.material.opacity = nightSky * 0.7;
+    starTwinkleB.material.opacity = nightSky * 0.7;
+    _cloudCol.copy(DN.cloudDay).lerp(DN.cloudNight, p);
+    for (const m of cloudMats) m.color.copy(_cloudCol);
   }
   let dayPhase = 0, dayTarget = 0;
   function toggleDayNight() {
@@ -210,6 +295,9 @@ async function main() {
     yaw = Math.atan2(-dir.x, -dir.z);
     pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
   }
+  // Zielpose des Intro-Flugs = die klassische Startansicht (Blick auf den Turm)
+  const PLAY_POSE = { x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw, pitch };
+  const _playV = new THREE.Vector3(PLAY_POSE.x, PLAY_POSE.y, PLAY_POSE.z);
   const water = new Water(world);
   const particles = new Particles(scene);
 
@@ -218,9 +306,9 @@ async function main() {
   const boxGeo = new RoundedBoxGeometry(1, 1, 1, 3, 0.12);
   const phys = (o) => new THREE.MeshPhysicalMaterial(o);
   const mats = {
-    [GROUND]: phys({ color: 0x59c98a, roughness: 0.55, clearcoat: 0.7, clearcoatRoughness: 0.25 }),
-    [WOOD]:  phys({ color: BLOCKS[WOOD].color, roughness: 0.6, clearcoat: 0.25, clearcoatRoughness: 0.4 }),
-    [STONE]: phys({ color: BLOCKS[STONE].color, roughness: 0.35, clearcoat: 0.5, clearcoatRoughness: 0.3 }),
+    [GROUND]: phys({ color: 0x59c98a, roughness: 0.55, roughnessMap: candyNoise, clearcoat: 0.7, clearcoatRoughness: 0.25 }),
+    [WOOD]:  phys({ color: BLOCKS[WOOD].color, roughness: 0.6, roughnessMap: candyNoise, clearcoat: 0.25, clearcoatRoughness: 0.4 }),
+    [STONE]: phys({ color: BLOCKS[STONE].color, roughness: 0.35, roughnessMap: candyNoise, clearcoat: 0.5, clearcoatRoughness: 0.3 }),
     [ICE]:   phys({ color: BLOCKS[ICE].color, roughness: 0.06, transmission: 0.7, thickness: 0.9, ior: 1.3 }),
     [GUMMY]: phys({ color: BLOCKS[GUMMY].color, roughness: 0.18, clearcoat: 1.0, clearcoatRoughness: 0.12, emissive: 0x4a0f24 }),
     [TNT]:   phys({ color: BLOCKS[TNT].color, roughness: 0.22, clearcoat: 0.9, clearcoatRoughness: 0.2, emissive: 0x3d0f0a }),
@@ -444,12 +532,15 @@ async function main() {
         BUDGET.water = Math.max(BUDGET.waterMin, Math.round(BUDGET.water * 0.7));
         cutElements();
       }
+      // Letztes Sparen auf sehr schwachen Geräten: nur noch Bloom, kein Grain/CA
+      if (postfx && postfx.ok && BUDGET.body <= BUDGET.bodyMin) postfx.setQuality(1);
     } else if (fps >= 55) {
       BUDGET.goodStreak++;
       if (BUDGET.goodStreak >= 4) { // ~2s stabile Luft → langsam hochbauen
         BUDGET.goodStreak = 0;
         if (BUDGET.body < BUDGET.bodyMax) BUDGET.body = Math.min(BUDGET.bodyMax, Math.round(BUDGET.body * 1.25));
         if (BUDGET.water < BUDGET.waterMax) BUDGET.water = Math.min(BUDGET.waterMax, Math.round(BUDGET.water * 1.25));
+        if (postfx && postfx.ok && BUDGET.body >= BUDGET.bodyMax) postfx.setQuality(2);
       }
     } else {
       BUDGET.goodStreak = 0; // Zwischenzone (25–55): nichts tun (Hysterese)
@@ -614,6 +705,7 @@ async function main() {
     particles.spawnExplosion(cx, cy, cz);
     shake = Math.min(0.7, shake + 0.45);
     flashA = Math.min(0.8, flashA + 0.55);
+    if (postfx && postfx.ok) postfx.pulse(1); // kurzer Farbschnitt + Bloom-Schub
     Sound.boom();
     toast('💥 BOOM!', 'boom');
 
@@ -1446,10 +1538,29 @@ async function main() {
   const joyVec = { x: 0, y: 0 }; // virtueller Joystick (-1..1)
   const pauseHint = document.getElementById('pause-hint');
 
+  // ---------- Attract-Modus + kinografischer Intro-Flug ----------
+  // Vor dem ersten Klick: langsame Orbit-Fahrt ums Diorama. Beim Start:
+  // 2,6 s Schwung aus der Orbit-Position in die Spiel-Startpose. Jeder
+  // direkte Eingriff (Maus, Tasten, Teleport) beendet den Flug sofort.
+  let introT = -1; // -1 = aus, sonst 0..1
+  const introFrom = new THREE.Vector3();
+  let introYaw0 = 0, introPitch0 = 0;
+  const easeInOutCubic = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  function startIntro() {
+    introFrom.copy(camera.position);
+    introYaw0 = yaw; introPitch0 = pitch;
+    introT = 0;
+  }
+  function cancelCinematics() {
+    if (introT >= 0) { introT = -1; camPos.copy(camera.position); }
+  }
+
   const startBtn = document.getElementById('start-btn');
   function tryLock() {
     Sound.unlock(); // Audio-Context darf erst nach User-Geste starten
+    const firstStart = !started;
     started = true;
+    if (firstStart) startIntro(); // kinografischer Schwung ins Spiel
     if (isTouch) {
       // Touch: kein Pointer-Lock, die HUD bleibt immer sichtbar
       locked = true;
@@ -1484,6 +1595,9 @@ async function main() {
   });
   document.addEventListener('mousemove', (e) => {
     if (!locked) return;
+    // Nur echte Mausbewegung beendet den Intro-Flug – Null-Delta-Ereignisse
+    // (z. B. von Headless-/Automatisierungs-Läufen) lassen ihn laufen.
+    if (e.movementX !== 0 || e.movementY !== 0) cancelCinematics();
     yaw -= e.movementX * 0.0022;
     pitch -= e.movementY * 0.0022;
     pitch = THREE.MathUtils.clamp(pitch, -1.55, 1.55);
@@ -1517,7 +1631,9 @@ async function main() {
     if (e.ctrlKey && e.code === 'KeyS') { e.preventDefault(); saveGame(); return; }
     if (e.ctrlKey && e.code === 'KeyL') { e.preventDefault(); loadGame(); return; }
     if (!locked) return;
-    const di = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8']
+    cancelCinematics();
+    // 1–8 wie gewohnt, 9 = Ballon, 0 = Kette (verspricht das Start-Overlay)
+    const di = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0']
       .indexOf(e.code);
     if (di >= 0) selectSlot(PLACEABLE[di]);
     if (e.code === 'KeyX') flipGravity();
@@ -1682,7 +1798,7 @@ async function main() {
     const chipColor = id === WATER_SRC ? '#2f7fff'
       : '#' + new THREE.Color(BLOCKS[id].color).getHexString();
     el.innerHTML = `<div class="chip" style="background:${chipColor}"></div>
-                    <span class="key">${n + 1}</span> ${slotName(id)}`;
+                    <span class="key">${n === 9 ? '0' : n + 1}</span> ${slotName(id)}`;
     hotbar.appendChild(el);
     slots.push(el);
   });
@@ -1801,11 +1917,15 @@ async function main() {
     return true;
   }
 
-  const SAVE_KEY = 'blok-chaos-save-v1';
+  // v0.6.0: Tippfehler im alten Speicher-Key korrigiert ("blok-" → "block-").
+  // Alte Saves werden beim Laden noch gefunden und einmalig migriert.
+  const SAVE_KEY = 'block-chaos-save-v1';
+  const LEGACY_SAVE_KEY = 'blok-chaos-save-v1';
   function saveGame() {
     try {
       const data = {
-        v: 1,
+        v: 2,
+        seed: world.seed, // Insel-Phasen reisen mit, damit heightAt nach dem Laden passt
         grid: Array.from(world.grid),
         water: [...water.cells.entries()],
         sources: [...world.waterSources],
@@ -1819,9 +1939,18 @@ async function main() {
   }
   function loadGame() {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
+      let raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) {
+        // Migration: v0.x-Key ("blok-") einmalig übernehmen
+        const legacy = localStorage.getItem(LEGACY_SAVE_KEY);
+        if (legacy) {
+          raw = legacy;
+          try { localStorage.setItem(SAVE_KEY, legacy); } catch { /* Migration ist nur Bonus */ }
+        }
+      }
       if (!raw) { toast('Kein Save gefunden. (Zuerst 💾 Speichern)'); return false; }
       const data = JSON.parse(raw);
+      if (typeof data.seed === 'number') world.reseed(data.seed); // heightAt = Insel-Gesicht
       const snap = {
         grid: Uint8Array.from(data.grid),
         water: new Map(data.water),
@@ -1844,6 +1973,7 @@ async function main() {
     water.clear();
     water.dirty = true;
     world.setGravityFlipped(false);
+    world.reseed((Math.random() * 0xFFFFFFFF) >>> 0); // jede Insel ein eigenes Gesicht
     world.generateTerrain();
     undoStack.length = 0;
     updateUndoHUD();
@@ -2142,7 +2272,9 @@ async function main() {
 
   // ---------- Screenshot (P) ----------
   function takeScreenshot() {
-    renderer.render(scene, camera); // frische Frame sichern
+    // Frischen Frame sichern – mit Post-FX, damit Screenshot = Bildschirm
+    if (postfx && postfx.ok) postfx.render(0);
+    else renderer.render(scene, camera);
     const cv = renderer.domElement;
     const done = (blob) => {
       if (!blob || blob.size < 100) { toast('Screenshot fehlgeschlagen 😅'); return; }
@@ -2182,10 +2314,24 @@ async function main() {
       updateDayNight(dayPhase);
     }
 
-    // Kamera (Euler wird wiederverwendet – kein Objekt-Alloc pro Frame)
-    _camEuler.set(pitch, yaw, 0);
-    camera.quaternion.setFromEuler(_camEuler);
-    if (locked) {
+    // Kamera: Attract-Orbit (vor dem Start) → Intro-Flug → freie Steuerung
+    if (!started) {
+      const t = now * 0.000055;
+      camera.position.set(24 + Math.cos(t) * 64, 27 + Math.sin(now * 0.00021) * 5, 24 + Math.sin(t) * 64);
+      camera.lookAt(24, 6, 24);
+    } else {
+      if (introT >= 0) {
+        introT = Math.min(1, introT + dt / 2.6);
+        const e = easeInOutCubic(introT);
+        camera.position.lerpVectors(introFrom, _playV, e);
+        yaw = THREE.MathUtils.lerp(introYaw0, PLAY_POSE.yaw, e);
+        pitch = THREE.MathUtils.lerp(introPitch0, PLAY_POSE.pitch, e);
+        if (introT >= 1) { introT = -1; camPos.set(PLAY_POSE.x, PLAY_POSE.y, PLAY_POSE.z); }
+      }
+      // Euler wird wiederverwendet – kein Objekt-Alloc pro Frame
+      _camEuler.set(pitch, yaw, 0);
+      camera.quaternion.setFromEuler(_camEuler);
+      if (locked && introT < 0) {
       camera.getWorldDirection(fwd);
       right.crossVectors(fwd, UP).normalize();
       move.set(0, 0, 0);
@@ -2206,6 +2352,7 @@ async function main() {
       camPos.x = THREE.MathUtils.clamp(camPos.x, -12, W + 12);
       camPos.z = THREE.MathUtils.clamp(camPos.z, -12, D + 12);
       camPos.y = THREE.MathUtils.clamp(camPos.y, -4, 70);
+    }
     }
 
     // Physik (festes Zeitraster, in Zeitlupe 4× langsamer)
@@ -2250,6 +2397,9 @@ async function main() {
     perf.frames++;
 
     // Screen-Shake + Flash
+    // Attract-Orbit und Intro-Flug besitzen die Kamera – Shake/camPos
+    // greifen erst wieder, wenn frei gesteuert wird.
+    if (started && introT < 0) {
     if (shake > 0.001) {
       camera.position.set(
         camPos.x + (Math.random() - 0.5) * shake,
@@ -2260,6 +2410,7 @@ async function main() {
     } else {
       camera.position.copy(camPos);
       shake = 0;
+    }
     }
     if (flashA > 0.003) {
       flash.style.opacity = flashA.toFixed(3);
@@ -2293,7 +2444,9 @@ async function main() {
       adaptBudget(fps); // adaptives Element-Budget (Crash-Schutz)
     }
 
-    renderer.render(scene, camera);
+    starTwinkle(now);
+    if (postfx && postfx.ok) postfx.render(dt); // Post-FX-Pipeline (Bloom & Co.)
+    else renderer.render(scene, camera);
   });
 
   toast('Willkommen im Chaos! Tipp: L halten = LASER ☢');
@@ -2305,11 +2458,12 @@ async function main() {
     spawnBlock, removeBody, explodeAt, flipGravity,
     doBreak, doPlace, doPush, selectSlot, aim, fireLaser, laserGroup,
     fireCannon, fireAllCannons, setSlowMo, sound: Sound, gustWind, startRain, attachChainJoint,
-    takeScreenshot, highlight, toggleDayNight, sun, stars: stars, clouds,
+    takeScreenshot, highlight, toggleDayNight, sun, stars: stars, clouds, postfx,
     doUndo, saveGame, loadGame, newIsland, pushUndo, snapshotWorld,
     get undoCount() { return undoStack.length; },
     get dayPhase() { return dayPhase; }, get dayTarget() { return dayTarget; },
-    setCamera: (x, y, z) => { camPos.set(x, y, z); },
-    setLook: (y, p) => { yaw = y; pitch = THREE.MathUtils.clamp(p, -1.55, 1.55); },
+    get _dbg() { return { started, locked, introT, camPos: [camPos.x, camPos.y, camPos.z], playPose: [PLAY_POSE.x, PLAY_POSE.y, PLAY_POSE.z], frames: perf.frames }; },
+    setCamera: (x, y, z) => { cancelCinematics(); camPos.set(x, y, z); },
+    setLook: (y, p) => { cancelCinematics(); yaw = y; pitch = THREE.MathUtils.clamp(p, -1.55, 1.55); },
   };
 }

@@ -22,7 +22,7 @@ const r = await page.evaluate(async () => {
   // Beute-Objekt könnte sie zünden und die Explosion (R=3.5) das Loch töten.
   // Plus ein weit entferntes drittes Loch (42,42), das in Ruhe bleiben soll
   // (>24 m von beiden Startpositionen).
-  const h = g.world.heightAt;
+  const h = (i, k) => g.world.heightAt(i, k); // gebunden: heightAt nutzt jetzt this._seedPhases
   const a = g.spawnBlock(9, 24, h(24, 16), 16);
   const b = g.spawnBlock(9, 30, h(30, 16), 16);
   const far = g.spawnBlock(9, 42, h(42, 42), 42);

@@ -59,5 +59,7 @@ const result = await page.evaluate(async () => {
   return out;
 });
 console.log(JSON.stringify(result, null, 1));
-console.log('RUNTIME-ERRORS:', errs.length ? errs.join(' | ') : 'keine');
+// SwiftShader-Artefakte (dokumentiert) herausfiltern – wie in den anderen Suiten
+const realErrs = errs.filter((e) => !e.includes('popErrorScope') && !e.includes('createBuffer'));
+console.log('RUNTIME-ERRORS:', realErrs.length ? realErrs.join(' | ') : 'keine');
 await browser.close();

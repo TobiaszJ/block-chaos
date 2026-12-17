@@ -3,10 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>BLÖCK CHAOS – Voxel-Physik mit WebGPU (Pre-Alpha v0.1)</title>
+  <title>BLÖCK CHAOS – Voxel-Physik-Spektakel (Cinematic Edition v0.6)</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
+  <!-- Cinematic-Overlays: nur sichtbar, wenn die GPU-Post-FX ausfällt (fx-fallback) -->
+  <div id="vignette" aria-hidden="true"></div>
+  <div id="grain" aria-hidden="true"></div>
+
   <div id="no-webgpu" class="overlay hidden">
     <div class="panel">
       <h1>😢 Kein WebGPU</h1>
@@ -18,8 +22,8 @@
   <div id="start-overlay" class="overlay">
     <div class="panel">
       <h1>🧊 BLÖCK CHAOS</h1>
-      <p class="sub">Ein ernstzunehmendes Physik-Spiel aus Würfeln. Echte Physik (Rapier), echtes WebGPU, null Konsequenzen.</p>
-      <p class="hint" style="text-align:center">Pre-Alpha v0.1 – erwartet Bugs, erwartet Chaos</p>
+      <p class="sub">Ein ernstzunehmendes Physik-Spiel aus Würfeln. Echte Physik (Rapier), echtes WebGPU, kinografisches Post-FX – null Konsequenzen.</p>
+      <p class="hint" style="text-align:center">Cinematic Edition v0.6 – Bloom, AgX-Tonemap & ein Intro, das sich lohnt</p>
       <ul>
         <li><b>Linksklick</b> – Block zerschlagen</li>
         <li><b>Rechtsklick</b> – gewählten Block platzieren</li>
@@ -41,7 +45,7 @@
     <div id="crosshair"></div>
 
     <div id="top-left">
-      <div id="title">🧊 BLÖCK CHAOS <span style="opacity:.6;font-size:.7em">v0.1 Pre-Alpha</span></div>
+      <div id="title">🧊 BLÖCK CHAOS <span style="opacity:.6;font-size:.7em">v0.6 Cinematic</span></div>
       <div id="grav-badge">🌍 Gravitation: runter</div>
       <div id="dn-badge">☀️ Tag</div>
       <div id="stats"><span id="fps">–</span> FPS · <span id="blocks">0</span> Blöcke · <span id="watercount">0</span> Wassertropfen</div>

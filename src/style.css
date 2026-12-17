@@ -169,3 +169,31 @@ body.touch #hotbar {
 body.touch .slot { width: 54px; padding: 4px 4px 3px; font-size: 0.6rem; }
 body.touch .slot .chip { height: 20px; }
 body.touch #bottom-left { font-size: 0.68rem; }
+
+/* ---------- Cinematic-Overlays (v0.6) ----------
+   Vignette + Film-Grain laufen normalerweise als GPU-Post-FX (src/postfx.js).
+   Fällt die Pipeline aus (body.fx-fallback), übernimmt dieses CSS-Duo. */
+#vignette, #grain { display: none; }
+body.fx-fallback #vignette {
+  display: block;
+  position: fixed; inset: 0; z-index: 5; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 58%, rgba(4, 6, 16, 0.4) 100%);
+}
+body.fx-fallback #grain {
+  display: block;
+  position: fixed; inset: -60%; width: 220%; height: 220%; z-index: 6;
+  pointer-events: none; opacity: 0.055;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='280'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='280' height='280' filter='url(%23n)' opacity='0.65'/%3E%3C/svg%3E");
+  animation: grain-jitter 0.85s steps(5) infinite;
+}
+@keyframes grain-jitter {
+  0%   { transform: translate(0, 0); }
+  20%  { transform: translate(-2.5%, 1.8%); }
+  40%  { transform: translate(1.9%, -2.4%); }
+  60%  { transform: translate(-1.7%, -1.6%); }
+  80%  { transform: translate(2.4%, 2.2%); }
+  100% { transform: translate(0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.fx-fallback #grain { animation: none; }
+}

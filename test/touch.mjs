@@ -92,7 +92,7 @@ const r1 = await page.evaluate(async () => {
   const hit = document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2);
   saveBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
   await sleep(200);
-  out.hudSave = { hitIsButton: hit === saveBtn, stored: localStorage.getItem('blok-chaos-save-v1') !== null };
+  out.hudSave = { hitIsButton: hit === saveBtn, stored: localStorage.getItem('block-chaos-save-v1') !== null };
 
   return out;
 });
@@ -126,7 +126,7 @@ const r2 = await dpage.evaluate(async () => {
 const btnBox = await dpage.locator('#btn-save').boundingBox();
 await dpage.mouse.click(btnBox.x + btnBox.width / 2, btnBox.y + btnBox.height / 2);
 await dpage.waitForTimeout(300);
-const saved = await dpage.evaluate(() => localStorage.getItem('blok-chaos-save-v1') !== null);
+  const saved = await dpage.evaluate(() => localStorage.getItem('block-chaos-save-v1') !== null);
 console.log('DESKTOP-PAUSE:', JSON.stringify({ ...r2, mouseSaveWorks: saved }));
 
 await browser.close();

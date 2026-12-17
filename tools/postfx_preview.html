@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BLÖCK CHAOS – Post-FX Preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; }
+    #hint {
+      position: fixed; left: 8px; bottom: 8px; z-index: 2;
+      color: #9ab; font: 12px/1.5 monospace; opacity: .75;
+      pointer-events: none; white-space: pre;
+    }
+  </style>
+</head>
+<body>
+  <div id="hint">Post-FX Preview · ?q=0|1|2 erzwingt Qualität · Konsole: __fx, __scene, __pulse(), __pause(v), __refRender()</div>
+  <script type="module" src="/tools/postfx_preview.js"></script>
+</body>
+</html>

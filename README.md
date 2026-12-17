@@ -4,9 +4,20 @@ Ein ernstzunehmendes Physik-Spiel aus Würfeln. **Echte Physik** (Rapier), **ech
 null Konsequenzen. Die Welt ist ein zuckersüßes **Candy-Diorama** auf einem Podest –
 und du darfst sie komplett zerlegen.
 
-![tech](https://img.shields.io/badge/WebGPU-three.js%20r185-7fd4ff) ![physik](https://img.shields.io/badge/Physik-Rapier%20WASM-ff5d8f) ![version](https://img.shields.io/badge/Version-0.5.0%20Alpha-ff5d8f)
+![tech](https://img.shields.io/badge/WebGPU-three.js%20r185-7fd4ff) ![physik](https://img.shields.io/badge/Physik-Rapier%20WASM-ff5d8f) ![version](https://img.shields.io/badge/Version-0.6.0%20Cinematic-7fd4ff)
 
-> 🧲 **Alpha v0.5** – Alle Features sind real. **Neu: stabile Insel +
+> 🎬 **v0.6.0 "Cinematic Edition"** – das große Kino-Update:
+> **GPU-Post-FX** (Bloom, AgX-Tonemapping, Vignette, Film-Grain,
+> Chromatic Aberration – Explosionen bekommen einen kinografischen
+> Farbschnitt), **kinografischer Intro-Flug** + Attract-Modus, ein
+> überarbeitetes Nachthimmel-Konzert (Mond mit Kratern, funkelnde
+> Sterne in drei Schichten, weiche Sprite-Wolken) und ein Terrain,
+> das bei "Neue Insel" **wirklich** neu wird (seedet pro Insel).
+> Dazu fix: Tasten 9/0 für Ballon/Kette funktionieren jetzt (das
+> Overlay verspricht es seit v0.1), und der Save-Key-Tippfehler
+> `blok-` ist bereinigt – Alt-Saves werden automatisch migriert.
+>
+> 🧲 **Seit v0.5** – Alle Features sind real. **Neu: stabile Insel +
 > Magnet-Ausrichtung.** (1) **Inselboden unzerstörbar** – Explosionen (und
 > L-Klick) dürfen nie durch die unterste Schicht bohren: vorher konnte ein
 > TNT-Treffer in flachem Gebiet ein Loch *durch die ganze Insel* reißen,
@@ -116,10 +127,23 @@ npm run preview   # → dist/ lokal testen
 - **Alle Kanonen** (C) – ein Schuss, alles fliegt.
 - **Push** (E) – Knallimpuls.
 
+### 🎬 Cinematic Edition (v0.6)
+- **Post-FX-Pipeline** (`src/postfx.js`): Bloom, AgX-Tonemapping, Vignette,
+  Film-Grain, Chromatic Aberration. Explosionen zünden einen kurzen
+  Farbschnitt + Bloom-Schub. Adaptive Qualität über das Objekt-Budget.
+- **Intro-Kamera**: Attract-Orbit vor dem Start, dann 2,6 s Schwung in
+  die Spiel-Pose – jeder Input bricht den Flug ab.
+- **Nachhimmel**: Mond mit gebackener Krater-Textur, Sterne in drei
+  Schichten (Twinkle + langsame Himmelsrotation), Wolken als weiche
+  Sprite-Quasten (pro Tageszeit getönt, sanft bobend).
+- **Textur-Bäckerei**: `node tools/gen_textures.mjs` backt alle Texturen
+  deterministisch (Mond, Stern, Wolke, Candy-Roughness) – keine
+  unklaren Binär-Assets, jeder kann sie jederzeit neu erzeugen.
+
 ### 🌗 Atmosphäre
 - **Tag/Nacht-Zyklus** (N): Sonne ↔ Mond, Himmel-Verlauf, Sterne, Nebel-Farbe –
   sanfte ~2s-Überblendung.
-- **Ziel-Hhighlight** – pulsierender Rahmen um den Block/die Zelle, auf die du zielst.
+- **Ziel-Highlight** – pulsierender Rahmen um den Block/die Zelle, auf die du zielst.
 - **Ambient Occlusion** – gebackenes, pro-Instanz AO (Blöcke & Terrain verdunkeln
   sich in Ecken/Kontakten; echte Blöcke in der Luft bleiben hell).
 - **Candy-Diorama-Look** – abgerundete Blöcke, Pastell-Palette, Himmel-Dome,
@@ -128,8 +152,9 @@ npm run preview   # → dist/ lokal testen
 ### 🛋️ Komfort
 - **Undo** (Strg+Z) – Voll-Snapshots (Grid + Wasser + Blöcke), 40 Schritte.
 - **Save/Load** (Strg+S / Strg+L) – kompletter Weltzustand + Tagesphase + Gravitation
-  in `localStorage` (überlebt den Reload).
-- **Neue Insel** – frisches Terrain + Start-Szenario, Chaos vergessen.
+  in `localStorage` (überlebt den Reload; v0.x-Saves werden automatisch migriert).
+- **Neue Insel** – **genuin neues Terrain** (seedet pro Insel), frisches
+  Start-Szenario, Chaos vergessen.
 - **Screenshot** (P) – PNG-Download.
 
 ### 🔊 Ton (WebAudio, synthetisiert)
@@ -152,7 +177,7 @@ auf den Turm fliegt.**
 | Physik | **Rapier 3D** (WASM, `@dimforge/rapier3d-compat` 0.20) |
 | Bundle | **Vite** |
 | Ton | **Web Audio API** (prozedural) |
-| Assets | **Keine** – alles prozedural (Geometrie, Texturen, Sounds) |
+| Assets | **Prozedural** – Texturen deterministisch via `tools/gen_textures.mjs`, Sounds per WebAudio |
 
 ### Architektur
 ```
@@ -163,6 +188,10 @@ src/
   blocks.js   Block-Typen, Massen, Palette, PLACEABLE-Order
   particles.js  Partikel-System
   sound.js    WebAudio-Synthese
+  postfx.js   GPU-Post-FX: Bloom, AgX, Vignette, Grain, Chromatic Aberration
+  assets/textures/  gebackene Texturen (Mond, Stern, Wolke, Rauschen)
+tools/
+  gen_textures.mjs  prozedurale Textur-Bäckerei (PNG-Encoder inkl., keine Deps)
 test/
   smoke.mjs   Init, Explosion, Grav-Flip, Push, TNT
   chaos.mjs   Kanone, Schwarzes Loch (langsam + wächst, keine Explosion), Zeitlupe

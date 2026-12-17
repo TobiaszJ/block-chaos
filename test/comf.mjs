@@ -35,7 +35,7 @@ const r = await page.evaluate(async () => {
 
   // --- SAVE / LOAD ---
   const saveOk = g.saveGame();
-  const raw = localStorage.getItem('blok-chaos-save-v1');
+  const raw = localStorage.getItem('block-chaos-save-v1');
   out.save = { ok: saveOk, stored: !!raw, size: raw ? raw.length : 0 };
   const savedSnap = g.snapshotWorld();
   // Veränderung nach dem Speichern

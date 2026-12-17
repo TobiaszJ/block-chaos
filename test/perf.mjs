@@ -46,7 +46,7 @@ const quiet = await read('quiet', 8);
 await page.evaluate(() => {
   const g = window.__game;
   g.newIsland();
-  const h = g.world.heightAt;
+  const h = (i, k) => g.world.heightAt(i, k); // gebunden: heightAt nutzt jetzt this._seedPhases
   g.spawnBlock(9, 16, h(16, 16), 16);
   g.spawnBlock(9, 34, h(34, 34), 34);
   for (let n = 0; n < 80; n++) {

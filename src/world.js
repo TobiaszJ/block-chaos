@@ -43,6 +43,10 @@ export class World {
     // Ohne Tracking würde jeder Frame ein 48·48·26-Grid-Scan kosten.
     this.gridDirty = false;
     this.dirtyCols = new Set();                // Set<Spaltenschlüssel>, i + k*W
+    // Terrain-Seeding: Die Standard-Phasen reproduzieren exakt das v0.5.0-Terrain.
+    // reseed() würfelt neue Phasen, damit "Neue Insel" auch WIRKLICH neu ist.
+    this.seed = 0;
+    this._seedPhases = [2.0, 0, 0, 1.2, 0];
   }
 
   setGravityFlipped(flipped) {
@@ -70,11 +74,30 @@ export class World {
 
   heightAt(i, k) {
     const x = i * 0.16, z = k * 0.16;
-    const h = 7
-      + 2.2 * Math.sin(x * 1.1 + 2.0) * Math.cos(z * 0.95)
-      + 1.6 * Math.sin(x * 2.2 + z * 1.7)
-      + 1.1 * Math.sin((x + z) * 0.45 + 1.2);
+    const p = this._seedPhases;
+    const h = 7 + p[4]
+      + 2.2 * Math.sin(x * 1.1 + p[0]) * Math.cos(z * 0.95 + p[1])
+      + 1.6 * Math.sin(x * 2.2 + z * 1.7 + p[2])
+      + 1.1 * Math.sin((x + z) * 0.45 + p[3]);
     return Math.max(3, Math.min(H - 10, Math.round(h)));
+  }
+
+  // Neue Insel: mulberry32-PRNG → neue Wellen-Phasen + Höhen-Versatz.
+  // Deterministisch pro Seed (kann später auch aus dem Save wiederhergestellt werden).
+  reseed(seed) {
+    this.seed = seed >>> 0;
+    let a = this.seed || 0x9e3779b9;
+    const rnd = () => {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    this._seedPhases = [
+      rnd() * Math.PI * 2, rnd() * Math.PI * 2,
+      rnd() * Math.PI * 2, rnd() * Math.PI * 2,
+      (rnd() - 0.5) * 3,
+    ];
   }
 
   // ECHTE aktuelle Terrainoberfläche in Spalte (i,k) – liest das Grid
